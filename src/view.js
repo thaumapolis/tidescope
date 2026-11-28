@@ -271,12 +271,13 @@ export function drawHarbour(ctx, w, h0, h1, tide, reach, info, scaleMetres) {
   ctx.fillStyle = 'rgba(9,24,35,0.55)';
   ctx.fillRect(gaugeX, h0, gaugeW, Math.max(0, level - h0));
 
-  if (!showOrbit && typeof info?.alignment === 'string') {
-    ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(210,230,240,0.85)';
-    ctx.fillText(`${Math.round(info.elongationDeg)}° from the Sun · ${info.alignment}`,
-      gaugeX + 8, h0 + 14);
-  }
+  // Where the alignment sentence goes when the orbit diagram has been dropped for want of
+  // height. Drawn with the tags, after the lines, because at this band height the upper reach
+  // line runs through it: on a spring it sits within a few pixels of the top of the column,
+  // which is exactly where these words are.
+  const heading = showOrbit || typeof info?.alignment !== 'string'
+    ? null
+    : `${Math.round(info.elongationDeg)}° from the Sun · ${info.alignment}`;
 
   /*
    * Reach lines: the highest and the lowest water in the window, placed on the fixed
@@ -322,10 +323,24 @@ export function drawHarbour(ctx, w, h0, h1, tide, reach, info, scaleMetres) {
      * line, which cut 'lowest in view' in half. A label must not be struck through by the
      * thing it labels.
      */
+    if (heading !== null) {
+      ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
+      const hw = ctx.measureText(heading).width;
+      const hx = Math.min(gaugeX + 8, w - hw - 6);
+      ctx.fillStyle = 'rgba(6,18,27,0.72)';
+      ctx.fillRect(hx - 4, h0 + 3, hw + 8, 15);
+      ctx.fillStyle = 'rgba(210,230,240,0.9)';
+      ctx.fillText(heading, hx, h0 + 14);
+    }
     ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
     for (const tag of tags) {
       const tw = ctx.measureText(tag.text).width;
-      const tx = gaugeX + (gaugeW - tw) / 2;
+      // Centred on its own line, but never off the canvas: with the metre value in the tag,
+      // a portrait phone's gauge -- half the width, taken by the orbit panel -- is narrower
+      // than the words, and centring then pushed the tail of "highest in view +0.36 m" past
+      // the right edge and cut the unit in half. Better to slide it over the orbit panel,
+      // where at this height there is nothing to collide with, than to lose a character.
+      const tx = Math.min(Math.max(gaugeX + (gaugeW - tw) / 2, 6), w - tw - 6);
       // Both sides are conditional on the band having room: a spring tide puts the upper
       // line within a line-height of the top of the column, and a phone's landscape band is
       // 56px tall, which puts the lower line within one of the bottom. Half a label outside
