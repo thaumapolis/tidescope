@@ -1,0 +1,15 @@
+{
+  "name": "tidescope",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A tide you can predict. Eight astronomical constituents summed; every interval, inequality and spring/neap claim on the page is measured out of that same sum. No runtime dependencies; this file lists only the Node libraries the checks import, which nixpkgs does not carry (node, Playwright and Chromium come from the flake).",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "bash tools/check.sh"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.3",
+    "jsdom": "^20.0.3"
+  }
+}
