@@ -6,8 +6,8 @@
 #   tools/check.sh --browser  also run the headless-browser page check
 #
 # Everything is local: no network is used and nothing is downloaded. Node comes
-# from PATH or the Nix store; the two libraries the tests import (esbuild, jsdom)
-# come from NODE_PATH, which the flake sets. A layer whose library is genuinely
+# from PATH or the Nix store; the library the build imports (esbuild) comes from
+# NODE_PATH, which the flake sets. A layer whose library is genuinely
 # missing prints SKIP rather than failing -- which is right on a bare-Node laptop,
 # and is turned into a hard error by the flake, so a SKIP can never read as green
 # in a build where the libraries are pinned by package-lock.json.
@@ -38,10 +38,10 @@ if ! (touch index.html 2>/dev/null && rm -f index.html); then
 fi
 export HTML_OUT
 
-# Build before anything reads the page. index.html is generated and deliberately not
-# committed, so a fresh checkout -- and every CI runner -- has no page to open or
-# compare. Building is always correct: the freshness comparison below is what proves
-# the result matches src/, which is why the artifact need not be committed.
+# Build before anything reads the page. index.html is committed -- a preview pane and
+# Pages have to be able to open it without running a build -- so it can be stale, and a
+# stale artifact is exactly what a visitor would see. Building first is always correct:
+# the freshness comparison below is what proves the result matches src/.
 if ! "$NODE_BIN" tools/build.mjs "$HTML_OUT"; then
   echo "FAIL: tools/build.mjs did not run; nothing below can check the generated page." >&2
   exit 1
