@@ -68,14 +68,27 @@ function drawElongation(ctx, x0, h0, x1, h1, info) {
   if (!info || typeof info.elongationDeg !== 'number') return;
   const band = h1 - h0;
   const boxW = x1 - x0;
-  // As large as the smaller of the two available dimensions allows, so the diagram is
-  // legible on a phone and does not run off a short landscape band.
-  const r = Math.min(band * 0.36, boxW * 0.30);
+  /*
+   * The caption gets its own strip at the bottom of the band and the orbit takes the rest.
+   * Sharing the full height, as this did, left the caption at cy + r + 16 -- which is
+   * below the bottom of the band whenever the orbit was sized to the band -- so the text
+   * landed on the water gauge next door.
+   */
+  const CAPTION_H = 32; // two 11px lines with leading
+  const r = Math.max(12, Math.min((band - CAPTION_H) * 0.45, boxW * 0.28));
   const cx = x0 + boxW * 0.5;
-  const cy = h0 + band * 0.5;
+  const cy = h0 + (band - CAPTION_H) * 0.5;
   const el = (info.elongationDeg * Math.PI) / 180;
-
-  // Sun direction: fixed to the left; the Moon's bearing is the elongation.
+  /*
+   * The Moon's bearing on the page. Elongation is the Sun-Earth-Moon angle and the Sun is
+   * drawn to the left, so the bearing is PI - el: at elongation 0 the Moon sits between
+   * Earth and Sun (new moon, dark), at 180 deg it sits opposite the Sun (full, bright).
+   * Plotting the bearing as `el` itself -- which this file did -- put a 37 deg waxing
+   * crescent on the far side of Earth and rendered it near-full, so the diagram
+   * contradicted the phase name printed a few centimetres away. Found by looking at the
+   * screenshot; no assertion caught it, because nothing compared the picture to the name.
+   */
+  const bearing = Math.PI - el;
   ctx.save();
   ctx.strokeStyle = 'rgba(255,205,120,0.5)';
   ctx.lineWidth = 1;
@@ -94,6 +107,13 @@ function drawElongation(ctx, x0, h0, x1, h1, info) {
   ctx.fill();
 
   // Pull arrows: solar to the left, lunar along the elongation.
+  // Words beside the arrows need room the arrows do not. Below about 150px of band the
+  // 'sun' and 'moon' labels sit on the Earth disc, so the arrows go out alone.
+  // The words beside the arrows sit at 1.25r, so they fit when that plus a glyph of
+  // clearance stays inside the panel and clear of the caption strip.
+  const labelRoom = r >= 22
+    && cx + r * 1.25 + 18 < x1 && cx - r * 1.25 - 18 > x0
+    && cy + r * 1.25 + 10 < h0 + band - CAPTION_H;
   const arrow = (angle, colour, label) => {
     const x = Math.cos(angle) * r * 0.75;
     const y = Math.sin(angle) * r * 0.75;
@@ -107,29 +127,35 @@ function drawElongation(ctx, x0, h0, x1, h1, info) {
     ctx.beginPath();
     ctx.arc(cx + x, cy + y, 2.6, 0, Math.PI * 2);
     ctx.fill();
+    if (!labelRoom) return;
     ctx.font = '9px ui-sans-serif, system-ui, sans-serif';
     ctx.fillText(label, cx + x * 1.25 - ctx.measureText(label).width / 2, cy + y * 1.25 + 3);
   };
   arrow(Math.PI, 'rgba(255,205,120,0.9)', 'sun');
-  arrow(el, 'rgba(220,232,244,0.9)', 'moon');
+  arrow(bearing, 'rgba(220,232,244,0.9)', 'moon');
 
   // The Moon on its orbit, correctly lit: the hemisphere facing the Sun (left) is bright.
-  const mx = cx + Math.cos(el) * r;
-  const my = cy + Math.sin(el) * r;
+  const mx = cx + Math.cos(bearing) * r;
+  const my = cy + Math.sin(bearing) * r;
   const mr = r * 0.24;
   ctx.fillStyle = '#0e2231';
   ctx.beginPath();
   ctx.arc(mx, my, mr, 0, Math.PI * 2);
   ctx.fill();
-  // The Moon, correctly lit. The terminator projects to a half-ellipse whose semi-axis
-  // along the Sun direction is mr*|cos(elongation)|, so the lit shape is a semicircle
-  // joined to that half-ellipse -- the same construction an almanac phase diagram uses.
+  /*
+   * The Moon, lit. Light arrives from the left, so the lit part is the left semicircle
+   * plus or minus the terminator, which projects to a half-ellipse of semi-axis
+   * mr*|cos(elongation)|. Sweeping that ellipse toward the LEFT subtracts from the
+   * semicircle (a crescent, under 90 deg) and toward the RIGHT adds to it (a gibbous,
+   * over 90 deg), so the direction flag is just the sign of cos(elongation). The area
+   * this closes is (pi*mr^2/2)*(1 - cos el) -- the published illuminated fraction, which
+   * is the reason to trust the construction over the two booleans it replaces.
+   */
   const cosE = Math.cos(el);
-  const litRight = cosE <= 0; // Sun is to the left, so cos < 0 means the right limb is dark
   ctx.save();
   ctx.beginPath();
-  ctx.arc(mx, my, mr, -Math.PI / 2, Math.PI / 2, !litRight);
-  ctx.ellipse(mx, my, Math.abs(mr * cosE), mr, 0, Math.PI / 2, -Math.PI / 2, litRight !== cosE >= 0);
+  ctx.arc(mx, my, mr, -Math.PI / 2, Math.PI / 2, true); // top to bottom, via the left limb
+  ctx.ellipse(mx, my, Math.abs(mr * cosE), mr, 0, Math.PI / 2, -Math.PI / 2, cosE > 0);
   ctx.closePath();
   ctx.fillStyle = MOON;
   ctx.fill();
@@ -146,30 +172,41 @@ function drawElongation(ctx, x0, h0, x1, h1, info) {
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
-  ctx.fillStyle = 'rgba(157,178,192,0.85)';
-  ctx.fillText('why: the Moon as seen from above', x0 + 8, h0 + 15);
+  // The heading goes above the orbit or not at all, decided from the geometry rather than
+  // a threshold: in a short band this text landed across the orbit ring and the 'sun'
+  // label, turning the explanation into noise over the thing it explains.
+  if (cy - r > h0 + 18) {
+    ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(157,178,192,0.85)';
+    ctx.fillText('why: the Moon as seen from above', x0 + 8, h0 + 15);
+  }
 
-  // Spring and neap are what the angle means, and they are named off the angle itself
-  // (elongation 0/180 = aligned = spring; 90/270 = opposed = neap), not off a
-  // springness threshold. A threshold near 0.5 mislabels a quarter moon as "adding",
-  // because springness is 1 - sin^2(elongation) and so sits at 0.6 for a 39 deg moon.
+  // The angle, and what it means. The wording comes from the app, which distinguishes
+  // aligned / quarter-turned / in-between; naming it again here would put a second,
+  // coarser definition of the same fact beside the first, which is how the diagram ended
+  // up calling a waxing crescent "aligned: spring tide".
   const elDeg = info.elongationDeg;
-  // Angle to the nearest multiple of 180 (syzygy: new or full moon -> spring) and to
-  // the nearest odd multiple of 90 (quadrature -> neap). Spelled out rather than
-  // folded into a modulo trick, because the folded version was wrong twice.
-  const wrap = (x) => ((x % 360) + 360) % 360;
-  const diff = (a, b) => {
-    const d = wrap(a - b);
-    return Math.min(d, 360 - d);
-  };
-  const toSyzygy = Math.min(diff(elDeg, 0), diff(elDeg, 180));
-  const toQuadrature = Math.min(diff(elDeg, 90), diff(elDeg, 270));
-  const kind = toSyzygy <= toQuadrature ? 'aligned: spring tide' : 'at right angles: neap tide';
-  const caption = `${Math.round(elDeg)} deg from the Sun  ·  ${kind}`;
-  ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
+  const kind = typeof info.alignment === 'string'
+    ? info.alignment
+    : (elDeg < 45 || elDeg > 135 ? 'aligned: spring tide' : 'at right angles: neap tide');
+  const lines = [`${Math.round(elDeg)}° from the Sun`, kind];
+  // Small enough to fit, but no smaller: 9px is where this stops being comfortable to read
+  // on a phone, and below that the angle is decoration rather than information.
+  let px = 11;
+  let widest = 0;
+  for (;;) {
+    ctx.font = `${px}px ui-sans-serif, system-ui, sans-serif`;
+    widest = Math.max(...lines.map((l) => ctx.measureText(l).width));
+    if (widest <= boxW - 12 || px <= 9) break;
+    px -= 0.5;
+  }
+  // Centred on the diagram, then clamped inside the panel. The single long line this
+  // replaces measured about 200px inside a 158px panel on a 390px phone, so its left half
+  // -- including the angle itself -- hung off the left edge of the page.
+  const textX = Math.min(Math.max(cx - widest / 2, x0 + 6), Math.max(x0 + 6, x1 - 6 - widest));
+  const textY = h0 + band - CAPTION_H + 12;
   ctx.fillStyle = 'rgba(210,230,240,0.85)';
-  ctx.fillText(caption, cx - ctx.measureText(caption).width / 2, cy + r + 15);
+  lines.forEach((line, i) => ctx.fillText(line, textX, textY + i * (px + 3)));
 }
 
 export function drawHarbour(ctx, w, h0, h1, tide, tideRange, info) {
@@ -178,10 +215,20 @@ export function drawHarbour(ctx, w, h0, h1, tide, tideRange, info) {
   // and Moon are), the effect on the right (how high the water is). Each gets a fixed
   // share so neither can crowd the other out; the orbit in particular was invisible
   // when it shared the band's full height with the gauge.
-  const orbitW = Math.min(w * 0.42, band * 1.6);
+  /*
+   * The diagram needs real space. At a phone's landscape height the band is under 70px,
+   * and the orbit was being drawn about 33px across with its caption on top of the water
+   -- which explained nothing while occupying 40% of the band. Below the threshold the
+   * whole band becomes the gauge and the alignment is stated in words in the sky above the
+   * waterline, where the level it explains is drawn. The phase itself stays in the readout
+   * row either way, so the layout change drops no information -- only an unreadable picture.
+   */
+  const MIN_ORBIT_BAND = 96;
+  const showOrbit = band >= MIN_ORBIT_BAND && Boolean(info) && typeof info.elongationDeg === 'number';
+  const orbitW = showOrbit ? Math.min(w * 0.46, band * 1.7) : 0;
   const gaugeX = orbitW;
+  if (showOrbit) drawElongation(ctx, 0, h0, orbitW, h1, info);
   const gaugeW = w - orbitW;
-  drawElongation(ctx, 0, h0, orbitW, h1, info);
   const seaTop = h0 + band * 0.10;
   const amp = Math.max(0.02, tideRange / 2);
   const pxPerMetre = (band * 0.78) / tideRange;
@@ -201,6 +248,13 @@ export function drawHarbour(ctx, w, h0, h1, tide, tideRange, info) {
   ctx.fillStyle = 'rgba(9,24,35,0.55)';
   ctx.fillRect(gaugeX, h0, gaugeW, Math.max(0, level - h0));
 
+  if (!showOrbit && typeof info?.alignment === 'string') {
+    ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(210,230,240,0.85)';
+    ctx.fillText(`${Math.round(info.elongationDeg)}° from the Sun · ${info.alignment}`,
+      gaugeX + 8, h0 + 14);
+  }
+
   // Reach ticks: the highest and lowest water this configuration reaches across the
   // whole window. A spring tide puts the live line on the upper tick; a neap leaves it
   // near the middle. That is the claim the numbers make, shown rather than asserted.
@@ -216,10 +270,28 @@ export function drawHarbour(ctx, w, h0, h1, tide, tideRange, info) {
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
+    /*
+     * The tag sits at the middle of its own dashed line, on a backing plate. It used to be
+     * left-aligned at the start of the gauge, which is the one column every other label in
+     * the band also wants: the heading, then the 'why' words that replace the heading when
+     * the band is too short for the diagram. Centred, it belongs to its line and to nothing
+     * else, and that is true at every viewport instead of at most of them.
+     */
     ctx.fillStyle = v > 0 ? SPRING : NEAP;
     ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
     const tag = v > 0 ? 'highest in view' : 'lowest in view';
-    ctx.fillText(tag, gaugeX + 6, y - 3);
+    const tw = ctx.measureText(tag).width;
+    const tx = gaugeX + (gaugeW - tw) / 2;
+    // Normally just above its line; when the line is within a line-height of the top of
+    // the band -- which is exactly what a spring tide does, since the upper reach tick
+    // sits at the top of the water column -- it goes below instead. Drawn above, half of
+    // it fell outside the canvas and the words were cut in half.
+    const above = y - 12 > h0 + 2;
+    const ty = above ? y - 3 : y + 11;
+    ctx.fillStyle = 'rgba(6,18,27,0.72)';
+    ctx.fillRect(tx - 4, ty - 9, tw + 8, 13);
+    ctx.fillStyle = v > 0 ? SPRING : NEAP;
+    ctx.fillText(tag, tx, ty);
   }
 
   // The live waterline, the single brightest line on the page.
@@ -232,13 +304,24 @@ export function drawHarbour(ctx, w, h0, h1, tide, tideRange, info) {
 
   // A graduated post, so the waterline can be read as a height without a second axis.
   const postX = w - 52;
-  ctx.fillStyle = '#3a2b1d';
+  // A pale rule rather than a brown pole. The brown was the only warm dark on the page and
+  // read as an artefact rather than as an object, in a band with no room for scenery.
+  ctx.fillStyle = 'rgba(232,246,255,0.12)';
   ctx.fillRect(postX, seaTop - 4, 7, band * 0.92);
   ctx.strokeStyle = 'rgba(255,255,255,0.55)';
   ctx.lineWidth = 1;
   const tick = tideRange > 0.5 ? 0.25 : tideRange > 0.15 ? 0.1 : 0.05;
   ctx.font = '9px ui-sans-serif, system-ui, sans-serif';
-  for (let v = -amp; v <= amp + 1e-9; v += tick) {
+  /*
+   * Counted in whole steps away from zero, not accumulated up from -amp. Accumulating
+   * from -amp puts the labels wherever -amp happens to fall -- 0.14, -0.11, -0.36 for a
+   * spring -- so no label is a round number and the `abs(v) < 1e-9` case that prints
+   * 'mean level' can never fire. Counting from zero makes every label a multiple of the
+   * step and always draws mean level, which is the datum the height is signed against.
+   */
+  const steps = Math.floor(amp / tick + 1e-9);
+  for (let k = -steps; k <= steps; k += 1) {
+    const v = k * tick;
     const y = seaTop + (amp - v) * pxPerMetre;
     ctx.beginPath();
     ctx.moveTo(postX, y);
@@ -355,7 +438,10 @@ export function drawCurve(ctx, w, y0, y1, samples, highs, t, pastHours, futureHo
   ctx.stroke();
   ctx.fillStyle = 'rgba(255,179,71,0.9)';
   ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
-  ctx.fillText('now', Math.min(nowX + 5, w - 32), y1 - 10);
+  // The three axis words share one line at the top of the plot. They used to sit at the
+  // bottom, which is where the readout row is pinned over the canvas, so on a phone
+  // 'now' was struck through by the 'next high' pill and 'ahead' by the 'in' pill.
+  ctx.fillText('now', Math.min(nowX + 5, w - 32), y0 + 14);
 
   // your prediction
   if (guess !== null) {
@@ -377,7 +463,7 @@ export function drawCurve(ctx, w, y0, y1, samples, highs, t, pastHours, futureHo
   ctx.fillStyle = 'rgba(157,178,192,0.6)';
   ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
   ctx.fillText('past', 6, y0 + 14);
-  ctx.fillText('ahead', w - 44, y1 - 10);
+  ctx.fillText('ahead', w - 44, y0 + 14);
 }
 
 /**

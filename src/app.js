@@ -2,7 +2,7 @@
  * The app: state, input, and the loop. Everything the page claims is measured from
  * `src/tide.js` at run time, so the UI cannot drift from the model.
  */
-import { CONSTITUENTS, PRESETS, activeNames, height, latitudeFactor, periodHours, beatDays, highWaters, springNeap, lunarAgeDeg, synodicMonthDays } from './tide.js';
+import { CONSTITUENTS, PRESETS, activeNames, height, latitudeFactor, periodHours, highWaters, springNeap, lunarAgeDeg, springNeapPeriodHours, synodicMonthHours } from './tide.js';
 import { fitCanvas, drawHarbour, drawCurve } from './view.js';
 
 /** How much history and how much future the curve shows. The future half is what
@@ -19,9 +19,13 @@ const MAX_GUESS_HOURS = 20;
 
 const el = (id) => document.getElementById(id);
 
-/** The model's start time. The clock begins with history already behind it, because a
- *  curve with nothing to the left of "now" cannot show a tidal pattern and looks broken
- *  even though the model is fine. */
+/** The earliest time the scrub slider reaches -- day 4, so the slider's whole travel is
+ *  the run from a spring-ish tide into a neap one.
+ *
+ *  It is NOT a floor on where the curve may be sampled. The sum of cosines is defined for
+ *  every t, and clamping the sample window here left the entire left quarter of the plot
+ *  empty at the initial time -- the state every visitor sees first, and the one the
+ *  original comment here claimed would have "history already behind it". */
 const T0 = 72;
 
 const state = {
@@ -43,7 +47,7 @@ let range = 0.5;
 
 function recompute() {
   samples = [];
-  const from = Math.max(T0, state.t - PAST_HOURS);
+  const from = state.t - PAST_HOURS;
   const step = 0.02;
   for (let t = from; t <= state.t + FUTURE_HOURS; t += step) {
     samples.push({ t, v: height(t, state.latDeg, state.names) });
@@ -61,6 +65,30 @@ function recompute() {
 function nextHighAfter(t) {
   const future = highWaters(t + 0.05, t + MAX_GUESS_HOURS + 6, state.latDeg, state.names, 0.005);
   return future.length === 0 ? null : future[0];
+}
+
+/** What the alignment means for the tide, in three states rather than two.
+ *
+ *  A binary "spring or neap" label flips at 45 deg, where the tide is plainly neither:
+ *  measured at 37 deg elongation the range is 0.61 m against 0.70 m at alignment and
+ *  0.31 m at quadrature, so calling that moment "spring tide" contradicts the flattening
+ *  the curve is already showing. The middle case therefore says which way it is going,
+ *  which the model knows: |cos(elongation)| rises toward syzygy and falls toward
+ *  quadrature, so the direction follows from the elongation's position in the month.
+ */
+function alignmentWords(elongationDeg, springness) {
+  const wrap = (x) => ((x % 360) + 360) % 360;
+  const diff = (a, b) => {
+    const d = wrap(a - b);
+    return Math.min(d, 360 - d);
+  };
+  const toSyzygy = Math.min(diff(elongationDeg, 0), diff(elongationDeg, 180));
+  const toQuadrature = Math.min(diff(elongationDeg, 90), diff(elongationDeg, 270));
+  if (toSyzygy <= 20) return 'aligned: spring tide';
+  if (toQuadrature <= 20) return 'at right angles: neap tide';
+  // springness is |cos(elongation)|, so a rising value means the bodies are closing on
+  // alignment and the range is growing.
+  return springness > 0.707 ? 'drawing toward spring' : 'easing toward neap';
 }
 
 /** The Moon's phase by name, from its elongation. Names are ranges, not point values,
@@ -100,12 +128,18 @@ function updateReadout() {
  *  a place. */
 function render(ctx, w, h) {
   if (samples.length === 0) recompute();
-  const split = h * (h < 420 ? 0.26 : 0.30);
+  /*
+   * The harbour gets 30% of the stage and never less than 56px. The floor matters in a
+   * phone's landscape, where 30% of a 177px stage is 53px -- too thin for a waterline, a
+   * tick column and a caption to coexist, which is what made the gauge read as a glitch.
+   */
+  const split = Math.max(56, h * 0.3);
   const springness = springNeap(state.t);
   drawHarbour(ctx, w, 0, split, height(state.t, state.latDeg, state.names), range, {
     t: state.t,
     springness,
     elongationDeg: lunarAgeDeg(state.t),
+    alignment: alignmentWords(lunarAgeDeg(state.t), springness),
   });
   // The "now" line sits a quarter of the way in, so most of the width is the future:
   // the part a prediction is about. History gets a quarter, enough to see a repeat.
@@ -272,8 +306,9 @@ export function facts() {
     range: Number(range.toFixed(4)),
     nextHighIn: nh === null ? null : Number((nh - state.t).toFixed(3)),
     m2Period: Number(periodHours(CONSTITUENTS[0].speed).toFixed(4)),
-    springNeapDays: Number(beatDays(CONSTITUENTS[0].speed, CONSTITUENTS[1].speed).toFixed(3)),
-    synodicMonthDays: Number(synodicMonthDays().toFixed(3)),
+    // Days only here, at the display boundary; the model works in hours throughout.
+    springNeapDays: Number((springNeapPeriodHours() / 24).toFixed(3)),
+    synodicMonthDays: Number((synodicMonthHours() / 24).toFixed(3)),
     lunarAgeDeg: Number(lunarAgeDeg(state.t).toFixed(2)),
     diurnalFactor: Number(latitudeFactor('diurnal', state.latDeg).toFixed(4)),
     measuredHighCount: highs.length,
@@ -309,4 +344,4 @@ try {
 
 // `internals` exposes the pure functions the checks need to re-derive a claim from the
 // same code the page uses, so a test cannot drift from the model it is testing.
-window.tidescope = { facts, resetForTest, freeze, resume, state, internals: { highWaters, height, springNeap, lunarAgeDeg, synodicMonthDays } };
+window.tidescope = { facts, resetForTest, freeze, resume, state, internals: { highWaters, height, springNeap, lunarAgeDeg, synodicMonthHours } };
