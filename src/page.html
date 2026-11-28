@@ -65,6 +65,15 @@
      time controls already show hours. */
   #rDayStat { flex: 0 0 auto; }
   @media (max-width: 430px) { #rDayStat { display: none; } }
+  /* Phones in portrait: six pills will not fit on one 374px line, and `overflow: hidden`
+     silently ate the last ones -- the Moon's phase included, which is one of the two facts
+     the page is about. So the strip wraps instead of clipping, and latitude drops out: its
+     own slider sits directly below the stage and reads "45°N". The browser check asserts
+     what is actually on screen, not what the DOM happens to contain. */
+  @media (max-width: 480px) {
+    #readout { flex-wrap: wrap; row-gap: 4px; }
+    #rLatStat { display: none; }
+  }
   #controls {
     display: grid; gap: 8px;
     grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
@@ -179,7 +188,7 @@
   <div id="stage">
     <canvas id="sea" aria-label="Tide curve and a model harbour"></canvas>
     <div id="readout">
-      <span class="stat">latitude <b id="rLat">45°N</b></span><span class="stat" id="rDayStat">day <b id="rDay">4.0</b></span>
+      <span class="stat" id="rLatStat">latitude <b id="rLat">45°N</b></span><span class="stat" id="rDayStat">day <b id="rDay">4.0</b></span>
       <span class="stat">tide <b id="rTide">0.00</b> m</span>
       <span class="stat">next high <b id="rNext">--:--</b></span>
       <span class="stat">in <b id="rIn">--</b></span><span class="stat">moon <b id="rPhase">new</b></span>
@@ -193,11 +202,15 @@
         published ones, and every number on screen is measured from the sum.</p>
         <ul>
           <li><b>Drag the sea</b> to travel through time, or press play and let it run.</li>
-          <li><b>Move latitude</b> to change which constituents the tilt lets in. At the
-            equator the daily ones vanish and many days get only one high water.</li>
+          <li><b>Move latitude</b> to change the balance between twice-daily and daily.
+            Near the equator a day's two highs are very unequal; near 70&deg;N they come
+            back together and the whole tide grows.</li>
           <li><b>Switch constituents on and off.</b> Start with the Moon alone; add the Sun
             and spring&ndash;neap appears.</li>
           <li><b>Predict the next high water</b> before the clock reaches it. That is the game.</li>
+          <li><b>Height is water.</b> The vertical scale is the widest tide the chosen
+            constituents can make here, so a neap is drawn smaller &mdash; not the same
+            picture with smaller numbers.</li>
         </ul>
         <button id="start" type="button">Start watching the tide</button>
       </div>

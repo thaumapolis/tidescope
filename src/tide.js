@@ -91,6 +91,30 @@ export function height(t, latDeg, names, list = CONSTITUENTS) {
   return h;
 }
 
+/**
+ * The widest range of tide the named constituents can produce at this latitude, in
+ * metres: twice the sum of their latitude-adjusted amplitudes.
+ *
+ * Every term is bounded by `amp * latitudeFactor`, so |height| is bounded by the sum and
+ * no window of the curve can span more than twice that. The drawing uses this as its
+ * vertical scale, which is the only scale under which a neap tide looks smaller than a
+ * spring one: normalising by what is in view pins each crest to the top of its panel at
+ * every moment, so the page's headline interaction -- move the Moon round and watch the
+ * water stop moving -- changed the numbers and left the picture the same size.
+ *
+ * It depends on latitude as well as on the constituent set, because the factors do. The
+ * consequence is stated rather than hidden: moving latitude changes the drawn shape and
+ * the labelled metre values, not the height of the curve.
+ */
+export function spanMetres(names, latDeg, list = CONSTITUENTS) {
+  let sum = 0;
+  for (const c of list) {
+    if (!names.includes(c.name)) continue;
+    sum += c.amp * latitudeFactor(c.kind, latDeg);
+  }
+  return 2 * sum;
+}
+
 /** Period of a constituent in hours. */
 export function periodHours(speedDegPerHour) {
   return 360 / speedDegPerHour;

@@ -51,6 +51,69 @@ const VIEWPORTS = [
   { name: 'phone-landscape', width: 844, height: 390, isMobile: true },
 ];
 
+/**
+ * How far the harbour's waterline travels, in backing pixels, across the sixty hours
+ * centred on the model's current time.
+ *
+ * The waterline is the page's own answer to "where is the water", drawn as the brightest
+ * solid horizontal line on the canvas, so its row is found the way a reader finds it rather
+ * than by predicting where a guide line lands. The model is then stepped across the window
+ * with the same hook the goldens use, which paints synchronously, and the spread of those
+ * rows is the range of tide in pixels.
+ *
+ * Comparing that spread between spring and neap is the claim "a neap tide is smaller" in
+ * the only currency a visitor reads. A plot graduated against its own maximum measures the
+ * same spread at both ends of the slider and did -- with every other assertion in this file
+ * passing, and both goldens the same height -- because the number in `facts()` and the
+ * picture are separate code paths.
+ *
+ * Returns null when the line is missing in too many frames, so a gauge that failed to draw
+ * cannot be mistaken for a flat tide.
+ */
+async function waterReachPx(page) {
+  return page.evaluate(() => {
+    const canvas = document.getElementById('sea');
+    const { width, height } = canvas;
+    const g = canvas.getContext('2d');
+    const rows = Math.round(height * 0.45); // the gauge band; the plot below draws no waterline
+    const stride = 4;
+    const waterlineRow = () => {
+      const data = g.getImageData(0, 0, width, rows).data;
+      let best = null;
+      let bestLit = 0;
+      for (let y = 0; y < rows; y += 1) {
+        let lit = 0;
+        for (let x = 0; x < width; x += stride) {
+          const i = (y * width + x) * 4;
+          // #e8f6ff at 0.95 alpha. The curve is a duller blue, the labels are grey, and the
+          // Moon is pale but round, so nothing else lights up half a row.
+          if (data[i] > 195 && data[i + 1] > 215 && data[i + 2] > 225) lit += 1;
+        }
+        if (lit > bestLit) { bestLit = lit; best = y; }
+      }
+      // Two things take bites out of the line before it is drawn: the orbit panel, which on
+      // a portrait phone narrows the gauge to just over half the width, and the live-height
+      // plate, which sits on top of it. A quarter of a row is what is left in the tightest
+      // case, and nothing else on the canvas is that pale across a row -- the curve is a
+      // duller blue than the threshold, the axis labels are grey, and the Moon is pale but
+      // round. The check is not load-bearing for tag placement: the tags are kept clear of
+      // the waterline because a label should not sit on the thing it labels.
+      return bestLit * stride > width * 0.25 ? best : null;
+    };
+    const { state, resetForTest } = window.tidescope;
+    const centre = state.t;
+    const found = [];
+    for (let k = 0; k <= 24; k += 1) {
+      resetForTest({ t: centre - 30 + (k * 60) / 24 });
+      const y = waterlineRow();
+      if (y !== null) found.push(y);
+    }
+    resetForTest({ t: centre });
+    if (found.length < 20) return null;
+    return Math.max(...found) - Math.min(...found);
+  });
+}
+
 /** Count pixels that differ between two snapshots of the canvas, taken as data URLs. */
 async function changedPixels(page, before, after) {
   return page.evaluate(async ([a, b]) => {
@@ -167,14 +230,34 @@ try {
       history[0] > 40 && history[1] > 40, `lit px at 4% and 20% width: ${history.join(', ')}`);
 
     // The readout must state the mechanism in numbers, not marketing copy.
-    const readout = await page.evaluate(() => ({
-      lat: document.getElementById('rLat').textContent,
-      day: document.getElementById('rDay').textContent,
-      tide: document.getElementById('rTide').textContent,
-      next: document.getElementById('rNext').textContent,
-      in_: document.getElementById('rIn').textContent,
-      phase: document.getElementById('rPhase').textContent,
-    }));
+    const readout = await page.evaluate(() => {
+      const strip = document.getElementById('readout').getBoundingClientRect();
+      const seen = [];
+      for (const id of ['rLat', 'rDay', 'rTide', 'rNext', 'rIn', 'rPhase']) {
+        const pill = document.getElementById(id).closest('.stat');
+        const r = pill.getBoundingClientRect();
+        // A pill pushed past the end of a `overflow: hidden` strip is not on the screen no
+        // matter how plainly its text reads in the DOM, and a check that reads textContent
+        // cannot tell the difference. This one can.
+        if (r.width > 0 && r.left >= strip.left - 1 && r.right <= strip.right + 1) seen.push(id);
+      }
+      return {
+        lat: document.getElementById('rLat').textContent,
+        day: document.getElementById('rDay').textContent,
+        tide: document.getElementById('rTide').textContent,
+        next: document.getElementById('rNext').textContent,
+        in_: document.getElementById('rIn').textContent,
+        phase: document.getElementById('rPhase').textContent,
+        seen,
+        latSliderShown: document.getElementById('latOut').getBoundingClientRect().width > 0,
+      };
+    });
+    check('the tide, the next high water and the Moon phase are on screen together',
+      ['rTide', 'rNext', 'rPhase'].every((id) => readout.seen.includes(id)),
+      `visible: ${readout.seen.join(', ') || 'nothing'}`);
+    check('latitude is stated either in the readout strip or by its own slider',
+      readout.seen.includes('rLat') || readout.latSliderShown,
+      `pill ${readout.seen.includes('rLat')}, slider readout ${readout.latSliderShown}`);
     check('the readout names latitude, day and a two-decimal tide height',
       /^\d+°N$/.test(readout.lat) && /^\d+\.\d$/.test(readout.day) && /^-?\d+\.\d\d$/.test(readout.tide),
       `${readout.lat} · day ${readout.day} · ${readout.tide} m`);
@@ -373,6 +456,62 @@ try {
       check(`${viewport.name} has no baselines for views it no longer renders`,
         stale.length === 0, stale.join(' '));
     }
+
+    /*
+     * Repainting after the state changed must produce the same pixels as painting that
+     * state once.
+     *
+     * This is the check for a frame that is composited rather than drawn. Nothing in the
+     * drawing covers the whole canvas, so without an explicit clear the previous frame
+     * stays behind: the "now" line and the crest markers trail across the plot while the
+     * tide runs, and after scrubbing the old curve sits on top of the new one. Every
+     * capture of a first paint looks perfect, which is exactly why this needs a page that
+     * has been driven through presets, the sliders, and a prediction first.
+     */
+    {
+      // Back to exactly the state the fresh page will be put in. Two things have to match,
+      // not one: the model state, and the layout the canvas is fitted into. The golden block
+      // above leaves the canvas on the neap frame, and the prediction checks left a verdict
+      // message that takes 17px away from the stage -- so the canvas is legitimately a
+      // different height, and comparing that against a first paint would fail for reasons
+      // that have nothing to do with stale pixels.
+      const settle = (target) => target.evaluate(() => {
+        const { freeze, resetForTest } = window.tidescope;
+        freeze();
+        resetForTest({ t: 72, latDeg: 45, presetId: 'semidiurnal', guess: null });
+        document.getElementById('verdict').textContent = '';
+      });
+      await settle(page);
+      const drivenBox = await page.evaluate(() => document.getElementById('sea').height);
+      const driven = await page.locator('#sea').screenshot();
+      const freshPage = await context.newPage();
+      await freshPage.goto('file://' + pagePath, { waitUntil: 'load' });
+      await freshPage.waitForFunction(() => window.tidescope !== undefined, { timeout: 8000 });
+      await settle(freshPage);
+      const fresh = await freshPage.locator('#sea').screenshot();
+      const freshBox = await freshPage.evaluate(() => document.getElementById('sea').height);
+      await freshPage.close();
+      check('repainting a changed state leaves nothing of the previous state behind',
+        Buffer.compare(driven, fresh) === 0,
+        `driven ${drivenBox}px backing, ${driven.length} B vs first paint ${freshBox}px, ${fresh.length} B`);
+    }
+
+    /*
+     * The flattening has to be in the pixels, not only in the reported numbers.
+     *
+     * facts() reports a range ratio of 2.3 between the ends of the slider and it is true --
+     * of the model. The drawing is a separate code path, and for most of this project's life
+     * it divided by whatever was largest in view, so the curve and the waterline filled the
+     * same space at spring and at neap: the page's one headline interaction moved the numbers
+     * and left the picture alone. Last in the block because stepping the model disturbs state
+     * that every check above reads.
+     */
+    const springReach = await waterReachPx(page); // settle() above left the page on the spring frame
+    await page.evaluate(() => window.tidescope.resetForTest({ t: 168 }));
+    const neapReach = await waterReachPx(page);
+    check('the waterline travels visibly less at neap than at spring',
+      springReach !== null && neapReach !== null && neapReach / springReach < 0.66,
+      `waterline travels ${springReach}px across a spring window vs ${neapReach}px at neap`);
 
     await context.close();
   }

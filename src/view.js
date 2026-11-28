@@ -14,6 +14,9 @@
  * phone instead of pixelated -- the single most common way a canvas page looks cheap.
  */
 
+/** How much of the panel a full-scale tide fills, leaving headroom at both ends. */
+const CURVE_FILL = 0.94;
+
 const MOON = '#f2e8cf';
 const SPRING = '#ffb347';
 const NEAP = '#6fb3d9';
@@ -45,9 +48,12 @@ function skyGradient(ctx, w, horizon) {
 /**
  * Draw the harbour for `tide` (metres), over the same time window as the curve.
  *
- * `tideRange` is the peak-to-peak span the current constituent set can reach, so the
- * waterline uses the space available instead of a fixed scale that would make a neap
- * look dead flat or clip a spring.
+ * `reach` is where the water actually went in the window being plotted; `scaleMetres` is
+ * the peak-to-peak span the constituent set can reach at this latitude, which is what the
+ * column is graduated against. Scaling by `reach` instead -- as this used to -- cannot
+ * show a neap tide, because it makes every window fill the column. The bound is a bound,
+ * not an estimate: every term of the sum is at most its own latitude-adjusted amplitude,
+ * so nothing is ever clipped, and the tests assert that.
  */
 const STARS = Array.from({ length: 70 }, (_, i) => {
   const a = Math.sin(i * 12.9898) * 43758.5453;
@@ -57,12 +63,16 @@ const STARS = Array.from({ length: 70 }, (_, i) => {
 
 /**
  * The cause, drawn: Earth between the Sun and the Moon, whose elongation sets both the
- * illuminated fraction we see and, an hour or so later, the size of the tide. The two
- * arrows show where each body pulls the sea; when they point the same way the bulges
- * add (spring), when they are at right angles they partly cancel (neap).
+ * phase we see from Earth and, an hour or so later, the size of the tide. The two arrows
+ * show where each body pulls the sea; when they point the same way the bulges add (spring),
+ * when they are at right angles they partly cancel (neap).
  *
- * Position and illumination come from the same elongation angle, so the picture and the
- * number the page prints cannot drift apart.
+ * The view is from above the orbital plane, and it is drawn as such -- including the Moon,
+ * of which exactly half is lit from that angle, the half turned toward the Sun. The familiar
+ * crescent is the view from Earth and a different projection of the same body; shading the
+ * disc that way here turned the diagram into a near-full Moon sitting next to the words
+ * "37 degrees from the Sun", which is a crescent a tenth lit. The Earth view is what the
+ * readout row names, in words.
  */
 function drawElongation(ctx, x0, h0, x1, h1, info) {
   if (!info || typeof info.elongationDeg !== 'number') return;
@@ -89,15 +99,29 @@ function drawElongation(ctx, x0, h0, x1, h1, info) {
    * screenshot; no assertion caught it, because nothing compared the picture to the name.
    */
   const bearing = Math.PI - el;
+  /*
+   * The Sun, which is where the light in this diagram comes from and therefore has to be
+   * visible. It used to be three short parallel strokes in a dark corner, which read as a
+   * menu icon -- a thing to tap, not a thing that illuminates -- and the argument the panel
+   * is making depends on the reader knowing which way the light goes. Clamped inward so the
+   * rays are never cut by the edge of the panel.
+   */
+  const sunR = Math.max(4, r * 0.15);
+  const sunX = Math.max(x0 + sunR * 2.4, cx - r * 1.85);
   ctx.save();
-  ctx.strokeStyle = 'rgba(255,205,120,0.5)';
+  ctx.strokeStyle = 'rgba(255,205,120,0.55)';
   ctx.lineWidth = 1;
-  for (let i = -1; i <= 1; i += 1) {
+  for (let k = 0; k < 6; k += 1) {
+    const a = (k * Math.PI) / 3 + Math.PI / 6;
     ctx.beginPath();
-    ctx.moveTo(cx - r * 1.85, cy + i * r * 0.28);
-    ctx.lineTo(cx - r * 1.35, cy + i * r * 0.28);
+    ctx.moveTo(sunX + Math.cos(a) * sunR * 1.5, cy + Math.sin(a) * sunR * 1.5);
+    ctx.lineTo(sunX + Math.cos(a) * sunR * 2.3, cy + Math.sin(a) * sunR * 2.3);
     ctx.stroke();
   }
+  ctx.fillStyle = '#ffcd78';
+  ctx.beginPath();
+  ctx.arc(sunX, cy, sunR, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 
   // Earth
@@ -134,7 +158,6 @@ function drawElongation(ctx, x0, h0, x1, h1, info) {
   arrow(Math.PI, 'rgba(255,205,120,0.9)', 'sun');
   arrow(bearing, 'rgba(220,232,244,0.9)', 'moon');
 
-  // The Moon on its orbit, correctly lit: the hemisphere facing the Sun (left) is bright.
   const mx = cx + Math.cos(bearing) * r;
   const my = cy + Math.sin(bearing) * r;
   const mr = r * 0.24;
@@ -143,23 +166,16 @@ function drawElongation(ctx, x0, h0, x1, h1, info) {
   ctx.arc(mx, my, mr, 0, Math.PI * 2);
   ctx.fill();
   /*
-   * The Moon, lit. Light arrives from the left, so the lit part is the left semicircle
-   * plus or minus the terminator, which projects to a half-ellipse of semi-axis
-   * mr*|cos(elongation)|. Sweeping that ellipse toward the LEFT subtracts from the
-   * semicircle (a crescent, under 90 deg) and toward the RIGHT adds to it (a gibbous,
-   * over 90 deg), so the direction flag is just the sign of cos(elongation). The area
-   * this closes is (pi*mr^2/2)*(1 - cos el) -- the published illuminated fraction, which
-   * is the reason to trust the construction over the two booleans it replaces.
+   * Lit: the half turned toward the Sun, which the diagram puts off to the left, so the
+   * terminator here is a straight line and does not move with elongation. What elongation
+   * moves is where the Moon is on its orbit, and that is the fact this panel exists to show
+   * -- the angle between the two pull directions, and so the size of the tide.
    */
-  const cosE = Math.cos(el);
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(mx, my, mr, -Math.PI / 2, Math.PI / 2, true); // top to bottom, via the left limb
-  ctx.ellipse(mx, my, Math.abs(mr * cosE), mr, 0, Math.PI / 2, -Math.PI / 2, cosE > 0);
-  ctx.closePath();
   ctx.fillStyle = MOON;
+  ctx.beginPath();
+  ctx.arc(mx, my, mr, Math.PI / 2, Math.PI * 1.5, false); // down, via left, to up
+  ctx.closePath();
   ctx.fill();
-  ctx.restore();
   ctx.strokeStyle = 'rgba(200,220,235,0.5)';
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -209,7 +225,7 @@ function drawElongation(ctx, x0, h0, x1, h1, info) {
   lines.forEach((line, i) => ctx.fillText(line, textX, textY + i * (px + 3)));
 }
 
-export function drawHarbour(ctx, w, h0, h1, tide, tideRange, info) {
+export function drawHarbour(ctx, w, h0, h1, tide, reach, info, scaleMetres) {
   const band = h1 - h0;
   // Two views of the same number, side by side: the cause on the left (where the Sun
   // and Moon are), the effect on the right (how high the water is). Each gets a fixed
@@ -230,9 +246,16 @@ export function drawHarbour(ctx, w, h0, h1, tide, tideRange, info) {
   if (showOrbit) drawElongation(ctx, 0, h0, orbitW, h1, info);
   const gaugeW = w - orbitW;
   const seaTop = h0 + band * 0.10;
-  const amp = Math.max(0.02, tideRange / 2);
-  const pxPerMetre = (band * 0.78) / tideRange;
-  const level = seaTop + (amp - tide) * pxPerMetre;
+  /*
+   * Graduated against `scaleMetres` -- the widest range this constituent set can make at
+   * this latitude -- rather than against the water currently in view. Scaling by the
+   * window squashed every state to the same height, so the gauge could not show a neap
+   * being smaller than a spring; `reach` still marks where the water actually went, and
+   * now it moves inside a column that does not.
+   */
+  const half = Math.max(0.02, scaleMetres / 2);
+  const pxPerMetre = (band * 0.78) / (2 * half);
+  const level = seaTop + (half - tide) * pxPerMetre;
 
   // Water, drawn as the body of water in a dock. The important part is the top edge:
   // that edge is the tide, in metres, and its distance below the top of the band is
@@ -255,11 +278,16 @@ export function drawHarbour(ctx, w, h0, h1, tide, tideRange, info) {
       gaugeX + 8, h0 + 14);
   }
 
-  // Reach ticks: the highest and lowest water this configuration reaches across the
-  // whole window. A spring tide puts the live line on the upper tick; a neap leaves it
-  // near the middle. That is the claim the numbers make, shown rather than asserted.
-  for (const v of [tideRange / 2, -tideRange / 2]) {
-    const y = seaTop + (amp - v) * pxPerMetre;
+  /*
+   * Reach lines: the highest and the lowest water in the window, placed on the fixed
+   * scale. Under a spring they nearly fill the column; under a neap they close in around
+   * mean level, which is the whole claim about the Moon's position, shown rather than
+   * asserted. Each carries its own height because the column is a measurement and the
+   * numbers change with latitude while the drawn height does not.
+   */
+  const tags = [];
+  for (const v of [reach.max, reach.min]) {
+    const y = seaTop + (half - v) * pxPerMetre;
     ctx.strokeStyle = v > 0 ? SPRING : NEAP;
     ctx.globalAlpha = 0.75;
     ctx.lineWidth = 1;
@@ -270,29 +298,45 @@ export function drawHarbour(ctx, w, h0, h1, tide, tideRange, info) {
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
+    // The tag belongs to its own line, and is drawn after everything else in the band.
+    tags.push({
+      y,
+      // The high tag rides above its line and the low one below it: the live waterline
+      // always runs between the two, so this puts every tag on the side away from the
+      // brightest line in the band instead of across it.
+      above: v > 0,
+      text: `${v > 0 ? 'highest' : 'lowest'} in view ${v >= 0 ? '+' : ''}${v.toFixed(2)} m`,
+      colour: v > 0 ? SPRING : NEAP,
+    });
+  }
+  const drawTags = () => {
     /*
-     * The tag sits at the middle of its own dashed line, on a backing plate. It used to be
+     * Each tag sits at the middle of its own dashed line, on a backing plate. Tags used to be
      * left-aligned at the start of the gauge, which is the one column every other label in
      * the band also wants: the heading, then the 'why' words that replace the heading when
-     * the band is too short for the diagram. Centred, it belongs to its line and to nothing
-     * else, and that is true at every viewport instead of at most of them.
+     * the band is too short for the diagram. Centred, a tag belongs to its line and to
+     * nothing else, at every viewport instead of at most of them.
+     *
+     * And they are drawn last, above the waterline rather than under it: the waterline is the
+     * brightest line in the band, and at neap it passes within two pixels of the lower reach
+     * line, which cut 'lowest in view' in half. A label must not be struck through by the
+     * thing it labels.
      */
-    ctx.fillStyle = v > 0 ? SPRING : NEAP;
     ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
-    const tag = v > 0 ? 'highest in view' : 'lowest in view';
-    const tw = ctx.measureText(tag).width;
-    const tx = gaugeX + (gaugeW - tw) / 2;
-    // Normally just above its line; when the line is within a line-height of the top of
-    // the band -- which is exactly what a spring tide does, since the upper reach tick
-    // sits at the top of the water column -- it goes below instead. Drawn above, half of
-    // it fell outside the canvas and the words were cut in half.
-    const above = y - 12 > h0 + 2;
-    const ty = above ? y - 3 : y + 11;
-    ctx.fillStyle = 'rgba(6,18,27,0.72)';
-    ctx.fillRect(tx - 4, ty - 9, tw + 8, 13);
-    ctx.fillStyle = v > 0 ? SPRING : NEAP;
-    ctx.fillText(tag, tx, ty);
-  }
+    for (const tag of tags) {
+      const tw = ctx.measureText(tag.text).width;
+      const tx = gaugeX + (gaugeW - tw) / 2;
+      // Both sides are conditional on the band having room: a spring tide puts the upper
+      // line within a line-height of the top of the column, and a phone's landscape band is
+      // 56px tall, which puts the lower line within one of the bottom. Half a label outside
+      // the canvas is a word cut in half, so the tag crosses to the other side of its line.
+      const ty = (tag.above && tag.y - 12 > h0 + 2) || tag.y + 15 > h1 ? tag.y - 3 : tag.y + 11;
+      ctx.fillStyle = 'rgba(6,18,27,0.72)';
+      ctx.fillRect(tx - 4, ty - 9, tw + 8, 13);
+      ctx.fillStyle = tag.colour;
+      ctx.fillText(tag.text, tx, ty);
+    }
+  };
 
   // The live waterline, the single brightest line on the page.
   ctx.strokeStyle = 'rgba(232,246,255,0.95)';
@@ -310,19 +354,19 @@ export function drawHarbour(ctx, w, h0, h1, tide, tideRange, info) {
   ctx.fillRect(postX, seaTop - 4, 7, band * 0.92);
   ctx.strokeStyle = 'rgba(255,255,255,0.55)';
   ctx.lineWidth = 1;
-  const tick = tideRange > 0.5 ? 0.25 : tideRange > 0.15 ? 0.1 : 0.05;
+  const tick = half > 0.25 ? 0.25 : half > 0.1 ? 0.1 : 0.05;
   ctx.font = '9px ui-sans-serif, system-ui, sans-serif';
   /*
-   * Counted in whole steps away from zero, not accumulated up from -amp. Accumulating
-   * from -amp puts the labels wherever -amp happens to fall -- 0.14, -0.11, -0.36 for a
+   * Counted in whole steps away from zero, not accumulated up from -half. Accumulating
+   * from the bottom of the column puts the labels wherever it happens to fall -- 0.14, -0.11, -0.36 for a
    * spring -- so no label is a round number and the `abs(v) < 1e-9` case that prints
    * 'mean level' can never fire. Counting from zero makes every label a multiple of the
    * step and always draws mean level, which is the datum the height is signed against.
    */
-  const steps = Math.floor(amp / tick + 1e-9);
+  const steps = Math.floor(half / tick + 1e-9);
   for (let k = -steps; k <= steps; k += 1) {
     const v = k * tick;
-    const y = seaTop + (amp - v) * pxPerMetre;
+    const y = seaTop + (half - v) * pxPerMetre;
     ctx.beginPath();
     ctx.moveTo(postX, y);
     ctx.lineTo(postX + 7, y);
@@ -344,6 +388,8 @@ export function drawHarbour(ctx, w, h0, h1, tide, tideRange, info) {
   ctx.fillRect(postX - tw - 14, level - 9, tw + 12, 18);
   ctx.fillStyle = '#e8f6ff';
   ctx.fillText(label, postX - tw - 8, level + 4);
+
+  drawTags();
 }
 
 /**
@@ -354,14 +400,21 @@ export function drawHarbour(ctx, w, h0, h1, tide, tideRange, info) {
  *
  * High waters are marked where `highWaters` found them, on both sides of now.
  */
-export function drawCurve(ctx, w, y0, y1, samples, highs, t, pastHours, futureHours, guess, nowFraction) {
+export function drawCurve(ctx, w, y0, y1, samples, highs, t, pastHours, futureHours, guess, scaleMetres) {
   const span = pastHours + futureHours;
   const toX = (time) => ((time - (t - pastHours)) / span) * w;
 
-  let mx = 0.02;
-  for (const s of samples) mx = Math.max(mx, Math.abs(s.v));
+  /*
+   * One fixed vertical scale, shared with the gauge above: `scaleMetres` is the widest
+   * range the active constituents can make at this latitude, so the curve is drawn at the
+   * fraction of the panel it genuinely occupies. Dividing by the largest value in view --
+   * what this did -- made every tide fill the panel, which turns the plot into a shape
+   * rather than a measurement and hides the flattening that the time slider exists to
+   * show. `CURVE_FILL` is headroom so a crest never touches the panel's edge.
+   */
+  const half = Math.max(0.02, scaleMetres / 2);
   const mid = (y0 + y1) / 2;
-  const toY = (v) => mid - (v / (mx * 1.2)) * ((y1 - y0) / 2);
+  const toY = (v) => mid - (v / half) * ((y1 - y0) / 2) * CURVE_FILL;
 
   const nowX = toX(t);
 
@@ -377,6 +430,32 @@ export function drawCurve(ctx, w, y0, y1, samples, highs, t, pastHours, futureHo
   ctx.lineTo(toX(samples[samples.length - 1].t), mid);
   ctx.closePath();
   ctx.fill();
+
+  /*
+   * Metre gridlines, so a fixed scale can be read rather than trusted. Drawn over the
+   * water and under the curve: they belong to the panel, not to the tide, and the curve
+   * stays the brightest thing in the plot. Labels only where the panel is tall enough --
+   * in a phone's landscape it is about 110px, and text there would sit on the crest
+   * markers -- and never in the top strip, which the axis words already own. The gauge
+   * above carries the same scale in metres at every viewport, so dropping the labels
+   * costs no information, only convenience.
+   */
+  const labelled = y1 - y0 >= 140;
+  const step = _gridStep(half);
+  const axisLabels = [];
+  ctx.lineWidth = 1;
+  for (let k = 1; k * step <= half + 1e-9; k += 1) {
+    for (const v of [k * step, -k * step]) {
+      const y = toY(v);
+      ctx.strokeStyle = 'rgba(157,178,192,0.13)';
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+      if (!labelled || y < y0 + 18 || y > y1 - 8) continue;
+      axisLabels.push({ y, text: `${v >= 0 ? '+' : ''}${v.toFixed(2)}` });
+    }
+  }
 
   // zero line: a signed quantity without it is unreadable
   ctx.strokeStyle = 'rgba(157,178,192,0.25)';
@@ -464,6 +543,31 @@ export function drawCurve(ctx, w, y0, y1, samples, highs, t, pastHours, futureHo
   ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
   ctx.fillText('past', 6, y0 + 14);
   ctx.fillText('ahead', w - 44, y0 + 14);
+
+  /*
+   * The metre labels go on top of the curve, on plates, for the same reason the gauge's tags
+   * do: the curve crosses the right-hand column twice a period, and drawn underneath the
+   * label simply vanished twice a tide. They are the only way to read the fixed scale off the
+   * plot, so they are worth the small plate over the water.
+   */
+  ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+  for (const one of axisLabels) {
+    const tw = ctx.measureText(one.text).width;
+    const tx = w - tw - 4;
+    ctx.fillStyle = 'rgba(6,18,27,0.66)';
+    ctx.fillRect(tx - 3, one.y - 13, tw + 6, 13);
+    ctx.fillStyle = 'rgba(157,178,192,0.85)';
+    ctx.fillText(one.text, tx, one.y - 4);
+  }
+}
+
+/** Metre spacing for the curve's gridlines: at most four above the mean line, and always
+ *  a value a reader would say out loud. */
+function _gridStep(halfMetres) {
+  for (const step of [0.02, 0.05, 0.1, 0.2, 0.25, 0.5]) {
+    if (halfMetres / step <= 4) return step;
+  }
+  return 1;
 }
 
 /**

@@ -2,7 +2,7 @@
  * The app: state, input, and the loop. Everything the page claims is measured from
  * `src/tide.js` at run time, so the UI cannot drift from the model.
  */
-import { CONSTITUENTS, PRESETS, activeNames, height, latitudeFactor, periodHours, highWaters, springNeap, lunarAgeDeg, springNeapPeriodHours, synodicMonthHours } from './tide.js';
+import { CONSTITUENTS, PRESETS, activeNames, height, latitudeFactor, periodHours, highWaters, springNeap, lunarAgeDeg, springNeapPeriodHours, synodicMonthHours, spanMetres } from './tide.js';
 import { fitCanvas, drawHarbour, drawCurve } from './view.js';
 
 /** How much history and how much future the curve shows. The future half is what
@@ -44,6 +44,16 @@ const state = {
 let samples = [];
 let highs = [];
 let range = 0.5;
+/** Where the water actually went in the window, in metres, for the gauge's reach lines. */
+let reach = { max: 0.05, min: -0.05 };
+/**
+ * The vertical scale of both panels, in metres, and deliberately not derived from the
+ * window. It is the widest range the active constituents can reach at this latitude, so
+ * the drawing keeps a fixed relation to height while the spring-neap cycle runs, and the
+ * curve visibly flattens at quadrature. It changes when the constituent set or the
+ * latitude changes, and both of those are things the user chose.
+ */
+let scale = 0.6;
 
 function recompute() {
   samples = [];
@@ -60,6 +70,8 @@ function recompute() {
     if (s.v < mn) mn = s.v;
   }
   range = Math.max(0.05, mx - mn);
+  reach = { max: mx, min: mn };
+  scale = spanMetres(state.names, state.latDeg);
 }
 
 function nextHighAfter(t) {
@@ -69,12 +81,12 @@ function nextHighAfter(t) {
 
 /** What the alignment means for the tide, in three states rather than two.
  *
- *  A binary "spring or neap" label flips at 45 deg, where the tide is plainly neither:
- *  measured at 37 deg elongation the range is 0.61 m against 0.70 m at alignment and
- *  0.31 m at quadrature, so calling that moment "spring tide" contradicts the flattening
- *  the curve is already showing. The middle case therefore says which way it is going,
- *  which the model knows: |cos(elongation)| rises toward syzygy and falls toward
- *  quadrature, so the direction follows from the elongation's position in the month.
+ *  A binary "spring or neap" label has to flip somewhere, and wherever it does the water
+ *  is mid-transition. Measured over the visible window with the Moon-and-sun set: 0.79 m
+ *  at syzygy, 0.72 m at the 37 deg the page opens on, 0.66 m at 45 deg, 0.31 m at
+ *  quadrature. Any single word contradicts the flattening the curve is already showing, so
+ *  the middle case says which way it is going instead -- which the model knows, because
+ *  |cos(elongation)| rises toward syzygy and falls toward quadrature.
  */
 function alignmentWords(elongationDeg, springness) {
   const wrap = (x) => ((x % 360) + 360) % 360;
@@ -127,6 +139,17 @@ function updateReadout() {
  *  because it is what carries the prediction; the harbour is what makes the number
  *  a place. */
 function render(ctx, w, h) {
+  /*
+   * Wipe the frame first. Nothing else in the drawing covers the whole canvas: the sky
+   * gradient stops at the harbour's horizon and the curve fills only the polygon under it,
+   * so every previous frame stays behind. While the tide ran that left the "now" line and
+   * the crest markers trailing across the plot permanently, and after scrubbing the old
+   * curve sat on top of the new one -- visible immediately in a capture taken after a state
+   * change, and invisible in a capture of the first paint, which is how it survived this
+   * long. The stage's own background is a CSS colour, so clearing to transparent is what
+   * the canvas wants.
+   */
+  ctx.clearRect(0, 0, w, h);
   if (samples.length === 0) recompute();
   /*
    * The harbour gets 30% of the stage and never less than 56px. The floor matters in a
@@ -135,15 +158,16 @@ function render(ctx, w, h) {
    */
   const split = Math.max(56, h * 0.3);
   const springness = springNeap(state.t);
-  drawHarbour(ctx, w, 0, split, height(state.t, state.latDeg, state.names), range, {
+  drawHarbour(ctx, w, 0, split, height(state.t, state.latDeg, state.names), reach, {
     t: state.t,
     springness,
     elongationDeg: lunarAgeDeg(state.t),
     alignment: alignmentWords(lunarAgeDeg(state.t), springness),
-  });
-  // The "now" line sits a quarter of the way in, so most of the width is the future:
-  // the part a prediction is about. History gets a quarter, enough to see a repeat.
-  drawCurve(ctx, w, split, h, samples, highs, state.t, PAST_HOURS, FUTURE_HOURS, state.guess, 0.24);
+  }, scale);
+  // The window is split evenly: 30 h of history, enough to see the pattern repeat, and 30 h
+  // of future, which is the part a prediction is about and the reason the plot has a future
+  // side at all.
+  drawCurve(ctx, w, split, h, samples, highs, state.t, PAST_HOURS, FUTURE_HOURS, state.guess, scale);
 }
 
 let ctx = null;
@@ -287,6 +311,16 @@ export function resetForTest(patch) {
   if (patch.presetId !== undefined) state.names = activeNames(patch.presetId);
   el('intro').hidden = true;
   state.playing = false;
+  /*
+   * Sync the controls that carry a piece of state, because a screenshot is a claim about the
+   * whole page. Setting the model time without the scrub slider left the golden of a day-8
+   * neap showing a handle at the far left reading "72.0 h" -- true of nothing on the screen,
+   * and invisible to every assertion, which all read the model rather than the widget.
+   */
+  el('scrub').value = String(state.t);
+  el('scrubOut').textContent = `${state.t.toFixed(1)} h`;
+  el('lat').value = String(state.latDeg);
+  el('latOut').textContent = `${state.latDeg}°N`;
   recompute();
   render(ctx, size.w, size.h);
   updateReadout();
@@ -323,6 +357,16 @@ function main() {
     size = fitCanvas(canvas, ctx);
     render(ctx, size.w, size.h);
   };
+  /*
+   * Watch the box rather than the window. The drawing has to be scaled to the canvas's own
+   * CSS box, and that box changes for reasons that are not a window resize: the prediction
+   * verdict appears under the controls and took 17px away from the stage, and with only a
+   * window listener nothing re-fitted, so the backing store stayed at 2524x1218 while the
+   * box had become 592px tall -- the whole plot drawn at the wrong scale, and blurred text.
+   * A ResizeObserver sees any of these, including a font loading late and reflowing a panel.
+   */
+  const observer = new ResizeObserver(resize);
+  observer.observe(canvas);
   window.addEventListener('resize', resize);
   buildPresets();
   wire();

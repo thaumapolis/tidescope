@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict';
 import {
   CONSTITUENTS, LUNAR_DAY_HOURS, MIN_LATITUDE_FACTOR, PRESETS, activeNames, beatHours, height,
-  highWaters, latitudeFactor, lunarAgeDeg, periodHours, springNeap, synodicMonthHours,
+  highWaters, latitudeFactor, lunarAgeDeg, periodHours, springNeap, spanMetres, synodicMonthHours,
 } from '../src/tide.js';
 
 const checks = [];
@@ -181,6 +181,55 @@ check('with the floor, the equator still has a measurable tide', () => {
     mn = Math.min(mn, v);
   }
   assert.ok(mx - mn > 0.05, `equatorial range ${mx - mn} m is indistinguishable from flat`);
+});
+
+// --- the vertical scale the drawing uses ------------------------------------
+/*
+ * Both panels are graduated against spanMetres rather than against the water in view, so
+ * that a neap tide is drawn smaller than a spring one. That is only honest if the bound is
+ * real (nothing is ever clipped) and tight (the panel is not mostly empty headroom), and
+ * if a quadrature window genuinely occupies a small fraction of it.
+ */
+const windowRange = (t, latDeg, names, hours = 30) => {
+  let mx = -Infinity;
+  let mn = Infinity;
+  for (let u = t - hours; u <= t + hours; u += 0.02) {
+    const v = height(u, latDeg, names);
+    mx = Math.max(mx, v);
+    mn = Math.min(mn, v);
+  }
+  return { mx, mn, range: mx - mn };
+};
+check('spanMetres is a bound the water never crosses, at every preset and latitude', () => {
+  for (const preset of PRESETS) {
+    for (const latDeg of [0, 23, 45, 70]) {
+      const names = activeNames(preset.id);
+      const half = spanMetres(names, latDeg) / 2;
+      for (let t = 0; t <= 24 * 15; t += 0.02) {
+        const v = height(t, latDeg, names);
+        assert.ok(Math.abs(v) <= half + 1e-12,
+          `${preset.id} at ${latDeg} deg reached ${v} m, bound is ${half} m`);
+      }
+    }
+  }
+});
+check('the bound is reached, not padded: at t = 0 every term is in phase', () => {
+  for (const preset of PRESETS) {
+    const names = activeNames(preset.id);
+    for (const latDeg of [0, 45, 70]) {
+      assert.ok(Math.abs(height(0, latDeg, names) - spanMetres(names, latDeg) / 2) < 1e-12,
+        `${preset.id} at ${latDeg} deg`);
+    }
+  }
+});
+check('a quadrature window fills under half the scale, a spring window almost all of it', () => {
+  const names = activeNames('semidiurnal');
+  const scale = spanMetres(names, 45);
+  // Elongation runs at (S2 - M2)/2 deg per hour, so these are the two ends of the slider.
+  const spring = windowRange(72, 45, names);
+  const neap = windowRange(168, 45, names);
+  assert.ok(spring.range / scale > 0.85, `spring fills ${(spring.range / scale).toFixed(3)}`);
+  assert.ok(neap.range / scale < 0.5, `neap fills ${(neap.range / scale).toFixed(3)}`);
 });
 
 // --- peak finding -----------------------------------------------------------
