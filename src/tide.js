@@ -104,9 +104,14 @@ export function periodHours(speedDegPerHour) {
  * spring-to-spring interval is 360/(f1 - f2) hours and spring-to-neap is half that.
  * Getting this factor of two backwards makes a correct model look broken, so it is a
  * function with a test rather than arithmetic inlined in a label.
+ *
+ * Returns HOURS, the unit every other time-valued function in this module uses. It used
+ * to divide by 24 and call the result days, which read nicely in a label but silently
+ * corrupted any caller that fed the value back into `height` or `lunarAgeDeg`. Convert
+ * at the display boundary instead.
  */
-export function beatDays(speedA, speedB) {
-  return 360 / Math.abs(speedA - speedB) / 24;
+export function beatHours(speedA, speedB) {
+  return 360 / Math.abs(speedA - speedB);
 }
 
 /** Mean interval between high waters for a given constituent set, from the dominant
@@ -145,38 +150,74 @@ export function highWaters(t0, t1, latDeg, names, stepHours = 0.002) {
 }
 
 /**
- /**
- * The Moon's ecliptic longitude relative to the Sun, in degrees: what an almanac calls
- * the Moon's age, measured as an angle.
+/**
+ * The Moon's elongation from the Sun, in degrees: what an almanac calls the Moon's age.
  *
- * Derived from the constituents rather than assumed. The Moon's orbital longitude
- * advances at the M2-N2 difference (that difference is exactly the tropical month), and
- * the Sun's apparent longitude advances at 15 deg/h, so the elongation is their
- * difference. Two independent derivations of the same angle are checked against each
- * other and against the known synodic month in the tests.
+ * Derived from the constituents rather than assumed. M2 is the Moon's semidiurnal
+ * constituent and S2 the Sun's, and because both are semidiurnal their phases advance at
+ * twice the corresponding body's hour angle, so their DIFFERENCE closes 360 deg every
+ * fortnight rather than every month; halving that beat gives one turn of elongation per
+ * synodic month. That is why the phase names line up with the water: measured across a
+ * month, the M2+S2 range is 0.700 m at elongation 0 and 180 deg (new and full moon) and
+ * 0.282 m at 90 and 270 deg (the quarters).
+ *
+ * Two wrong turns are worth recording, because both looked like reasoning and neither was
+ * checkable on its own. Using the M2-N2 difference gives the ANOMALISTIC month (27.55 d,
+ * the return to perigee) and drifts against the phase names within days. Dropping the
+ * halving makes the phase run at double speed while still returning to 0 deg at the right
+ * instants, so it passes a period check and fails a quarter-point check. Both are caught
+ * by asserting against `synodicMonthHours` and against the measured range.
  */
 export function lunarAgeDeg(t) {
   const m2 = CONSTITUENTS[0];
-  const n2 = CONSTITUENTS[2];
-  const lunarDegPerHour = n2.speed - m2.speed; // 360 deg per tropical month
-  const solarDegPerHour = 15; // the Sun's apparent motion, by definition of the solar day
-  return (((solarDegPerHour - lunarDegPerHour) * t) % 360 + 360) % 360;
-}
-
-/** Spring (1) to neap (0). 1 at new AND full moon, 0 at the quarters, so it completes
- *  two cycles per synodic month. */
-export function springNeap(t) {
-  return 0.5 * (1 + Math.cos((2 * lunarAgeDeg(t) * Math.PI) / 180));
+  const s2 = CONSTITUENTS[1];
+  // Halved. S2's phase minus M2's phase closes 360 deg in 354.37 h (14.765 d), which is
+  // only HALF a phase cycle -- so the elongation advances at half that beat rate. With the
+  // halving, lunarAgeDeg hits 90/180/270 deg at exactly D/4, D/2 and 3D/4 of the derived
+  // month, and the M2+S2 range tracks |cos| of it (0.700 m aligned, 0.282 m opposed).
+  return (((s2.speed - m2.speed) * t) / 2) % 360;
 }
 
 /**
- * The synodic month implied by the constituent speeds, in days.
+ * How aligned the Sun and Moon are: 1 at new AND full moon, 0 at the quarters.
  *
- * It is 2 x the M2/S2 beat period, NOT that beat period: the Sun and Moon align twice
- * per synodic month (new moon and full moon), so spring tides recur at half that
- * interval. Stated as a derived number because the page prints it, and a printed number
- * that nobody derived is decoration.
+ * |cos(elongation)| -- the absolute value because alignment raises a spring tide and
+ * happens twice a month, at syzygy of either kind. An earlier revision wrote
+ * cos(2 x elongation), a different wave whose minima fall at 14.77 d as well as 7.4 d and
+ * which reads 0.98 rather than 1 at new moon. Sweeping the real M2+S2 range over a month
+ * settles it: maxima at 0, 14.77 and 29.5 d, minima at 7.4 and 22.1 d, which is |cos|.
+ *
+ * Exported for the tests and the facts panel; the harbour drawing names spring and
+ * neap off `elongationDeg` directly rather than reading this, so the label and the
+ * picture cannot drift apart from each other.
  */
-export function synodicMonthDays() {
-  return 2 * beatDays(CONSTITUENTS[0].speed, CONSTITUENTS[1].speed);
+export function springNeap(t) {
+  return Math.abs(Math.cos((lunarAgeDeg(t) * Math.PI) / 180));
+}
+
+/**
+ * Hours for the M2/S2 phase difference to close one full turn. 354.37 h = 14.765 d.
+ *
+ * This is the SPRING-NEAP period, and it is NOT the Moon's phase cycle -- see
+ * `synodicMonthHours`. Both are derived from the same pair of speeds, which is exactly how
+ * the two got conflated in development, so each now states which one it is.
+ */
+export function springNeapPeriodHours() {
+  return beatHours(CONSTITUENTS[0].speed, CONSTITUENTS[1].speed);
+}
+
+/**
+ * The Moon's phase cycle in hours: 708.73 h = 29.5306 d, matching the published synodic
+ * month to four decimals.
+ *
+ * TWICE `springNeapPeriodHours`, because the semidiurnal constituents carry twice the
+ * astronomical longitude: their phase difference closes every fortnight while the
+ * elongation takes a month. That factor of two is the same fact expressed the other way
+ * round as "springs fall at both new and full moon". It is settled here by measurement,
+ * not argument -- `lunarAgeDeg` lands on 90/180/270 deg at exactly a quarter, half and
+ * three quarters of this value, and the M2+S2 range goes spring -> neap -> spring once
+ * inside it (measured 0.700 m -> 0.282 m -> 0.700 m).
+ */
+export function synodicMonthHours() {
+  return 2 * springNeapPeriodHours();
 }
