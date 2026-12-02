@@ -4,9 +4,9 @@
 
 A tide you can predict. Eight astronomical constituents are summed, and every number on the page — the next high water, how long until it, the Moon's phase, whether this is a spring or a neap — is measured out of that same sum rather than looked up.
 
-**▶ [Play it now](https://raw.githack.com/thaumapolis/tidescope/main/index.html)** — no install, no network, nothing to build.
+**▶ [Play it now](https://thaumapolis.github.io/tidescope/)** — no install, no network, nothing to build.
 
-*About that link: it is served by [raw.githack.com](https://raw.githack.com), which fetches the committed `index.html` from this repo on GitHub. It needs the network to **load**; once loaded the page asks for nothing else. Opening [`index.html`](index.html) from disk behaves identically and needs no network at all.*
+*About that link: it is served by GitHub Pages from this repository — the same deploy that builds the [org front page](https://thaumapolis.github.io/) copies the committed `index.html` verbatim, so the link and the artifact are one file. That deploy runs on every push to the front page and once a day, so a commit from the last few hours can still be behind. It needs the network to **load**; once loaded the page asks for nothing else. Opening [`index.html`](index.html) from disk behaves identically and needs no network at all.*
 
 ![A tide curve crossing the full width of the page under a harbour whose waterline sits near the top, with the Moon drawn as a crescent beside it](docs/thumb.png)
 
